@@ -9,7 +9,8 @@
  *
  * Both extensions are optional: a profile without `webServer`/`connection` has
  * no browser, so only the tool is registered, and a profile without `tools`
- * registers only the HTTP route.
+ * registers only the HTTP route. The route declares `auth: 'required'`, so the
+ * browser reaches it only after WebServer and Connection admit the request.
  */
 
 import { registerApi } from './host/http.js'

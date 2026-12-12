@@ -50,7 +50,7 @@ const DESCRIPTION = [
   'Actions: `state` lists entries with their live mount state and system-dependency issues; `check` re-probes the',
   'dependencies; `detail` shows one entry; `add`, `update`, `remove`, and `enable` edit the file; `mount` and `umount`',
   'mount one named entry (by `name`, or by zero-based `index` when names repeat) or, without a target, every enabled',
-  'entry / every mounted entry. Installing system dependencies stays a user action in the plugin settings page.',
+  'entry / every mounted entry. Installing system dependencies stays a user action on the plugin page.',
   '',
   'Mounted entries are real system mounts: mounting needs the sshfs binary and a FUSE device, and unmounting fails while',
   'processes still use the path. Report failures with their `code`; `hint` carries the concrete next step.',

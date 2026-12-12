@@ -43,6 +43,11 @@ DeepSeek Harness 插件：用 `sshfs` 在 Linux / macOS 上挂载、卸载远端
 这是一个纯 JavaScript 的 Harness bundle（`package.json` 里的 `dsh.bundle.patch` + `dsh.client`），
 没有构建步骤，`index.js` / `client.js` / `host/` 就是可以直接运行的源码。
 
+**版本要求**：`engines.dsh` 声明为 `^0.2.3-alpha.2`（本次适配实际验证的版本）。1.1.0 起 HTTP 路由
+不再自己判权，改用当前契约 `webServer.register({ auth: 'required' })`，由 WebServer 与 Connection
+完成准入（401/403 由宿主返回）；更早的 DSH 没有这个字段，路由会退化成无鉴权入口，因此低版本由
+`engines.dsh` 直接拒绝加载（`incompatible-version`），而不是带着一个公开端点运行。
+
 ### 方式零：从 npm 安装（发布到 npm 之后可用）
 
 ```
@@ -270,7 +275,7 @@ dsh-plugin-autosshfs/
 │   ├── deps.js         依赖检测（sshfs/FUSE/sudo）与自动安装
 │   ├── system.js       平台探测、可执行文件查找、挂载表解析、fuse.conf
 │   ├── exec.js         argv 方式执行命令（无 shell、带超时）
-│   └── http.js         POST /api/autosshfs/rpc（复用 /api 的浏览器信任与登录 Cookie 校验）
+│   └── http.js         POST /api/autosshfs/rpc（声明 auth: 'required'，准入由 WebServer/Connection 完成）
 ├── locale/{en,zh}.json 插件管理页显示的标题/描述
 ├── icon.svg            插件管理页图标
 ├── .github/workflows/  CI：Node 22/24 上跑 npm test
@@ -290,7 +295,7 @@ dsh-plugin-autosshfs/
 
 | 现象 | 处理 |
 | --- | --- |
-| 页面显示「无法读取挂载列表」 | 插件 Host 端未加载或 `/api/autosshfs/rpc` 不可达：确认 bundle 已启用、当前 Harness 提供 Web UI；另外确认 `webServer` 与 `connection` 服务存在 |
+| 页面显示「无法读取挂载列表」 | 插件 Host 端未加载或 `/api/autosshfs/rpc` 不可达：确认 bundle 已启用、当前 Harness 提供 Web UI；路由声明为 `auth: 'required'`，所以还要确认 `webServer`、`connection`（准入由它应答）都在组合里，且浏览器已用启动 URL 登录 |
 | `allow_other` 相关失败（Linux） | 按上文启用 `/etc/fuse.conf` 的 `user_allow_other`，或对该配置项关闭 `allowOther` |
 | 卸载提示 busy | `sudo fuser -vm <挂载点>` 找到占用进程；插件会先尝试普通卸载，再 `fusermount -u`、`fusermount -uz`、`umount -l` |
 | 认证失败 | 检查 `user`、`IdentityFile` 是否存在且权限正确（私钥 `600`），服务器的 `authorized_keys` 是否包含该公钥 |
@@ -381,9 +386,10 @@ npm test          # node --test test/*.test.mjs（44 个用例，覆盖 Linux/ma
 ```
 
 测试覆盖：挂载表解析（含 `/proc/self/mounts` 八进制转义）、命令构建、失败分类、配置原子写与
-权限、校验/去重、脱敏、service 全流程、依赖失败路径、Agent 工具 JSON 边界、HTTP 层的鉴权/方法/
-内容类型/请求体上限/跨站拒绝，以及用 shell stub 模拟的成功挂载、`allow_other` 自动回退、卸载阶梯
-与 busy 诊断。
+权限、校验/去重、脱敏、service 全流程、依赖失败路径、Agent 工具 JSON 边界、HTTP 路由的
+`auth: 'required'` 声明与宿主 handler 的请求形状校验（方法/内容类型/请求体上限），以及用 shell
+stub 模拟的成功挂载、`allow_other` 自动回退、卸载阶梯与 busy 诊断。准入（401/403/跨站）属于
+WebServer 与 Connection 的职责，插件不再自己实现，因此也不在这里测。
 
 插件改动后重新安装即可（本地目录安装是 link，改完刷新页面就能看到；改动 Host 侧代码时在
 「插件」页把该插件关闭再打开即可重新加载）。GitHub 安装是 git 依赖，升级到新的提交需要

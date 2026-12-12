@@ -1,14 +1,17 @@
 /**
  * The HTTP entry point the Web UI half talks to.
  *
- * One exact route (`POST /api/autosshfs/rpc`) under the same browser-trust and
- * cookie fence every other `/api` route uses: `ctx.connection.requestRejection`
- * answers 401/403 for untrusted authorities and unauthenticated browsers, and
- * the same-origin check below rejects a cross-site request that somehow carried
- * the session cookie.
+ * One exact route (`POST /api/autosshfs/rpc`) declared `auth: 'required'`, so
+ * it sits behind the same fence every other protected route uses: WebServer
+ * resolves the declaration and Connection answers it from the active
+ * `webserver/authorize` listeners — 403 for an untrusted authority or a
+ * cross-site request, 401 for a browser without a valid Cookie, and the
+ * admitted `PeerScope` handed straight to the handler. The plugin therefore
+ * performs no admission itself; it only decides whether the request is a
+ * well-formed RPC call.
  *
  * The route carries no static files and no HTML: the page is a React component
- * in the Settings panel, so the theme and locale stay the Host's.
+ * in the main column, so the theme and locale stay the Host's.
  */
 
 /** Exact path of the JSON RPC endpoint. Mirrored in `client.js`. */
@@ -70,40 +73,15 @@ function readJsonBody(req) {
 }
 
 /**
- * Reject a cross-site request that reached the route with a valid cookie.
- * @param {import('node:http').IncomingMessage} req - request to check.
- * @returns {boolean} true when the request must be rejected.
- */
-function isCrossSite(req) {
-  const origin = req.headers.origin
-  if (typeof origin !== 'string' || origin === '' || origin === 'null') return false
-  const host = req.headers.host
-  if (typeof host !== 'string' || host === '') return true
-  try {
-    return new URL(origin).host !== host
-  } catch {
-    return true
-  }
-}
-
-/**
- * Answer one RPC request.
- * @param {{ req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse, service: { call: (action: string, payload?: Record<string, any>) => Promise<Record<string, any>> }, connection: { requestRejection: (request: unknown) => number | undefined } }} input - request context.
+ * Answer one RPC request that WebServer already admitted.
+ *
+ * Adjudication stays outside this function: an admitted request is
+ * authenticated, source-checked, and carries a `PeerScope`. Everything below
+ * is request-shape validation plus one service dispatch.
+ * @param {{ req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse, service: { call: (action: string, payload?: Record<string, any>) => Promise<Record<string, any>> } }} input - request context.
  * @returns {Promise<void>} resolves when the response is written.
  */
-export async function handleRpcRequest({ req, res, service, connection }) {
-  // Same fence the shipped /api routes use: 403 for an untrusted authority,
-  // 401 for a browser without a valid session cookie.
-  const rejection = connection.requestRejection(req)
-  if (rejection !== undefined) {
-    res.writeHead(rejection, { 'content-type': 'text/plain; charset=utf-8' })
-    res.end(rejection === 401 ? 'unauthorized' : 'forbidden')
-    return
-  }
-  if (isCrossSite(req)) {
-    sendJson(res, 403, { ok: false, error: { code: 'cross-site', message: 'cross-site requests are not allowed' } })
-    return
-  }
+export async function handleRpcRequest({ req, res, service }) {
   if (req.method !== 'POST') {
     res.writeHead(405, { allow: 'POST', 'content-type': 'text/plain; charset=utf-8' })
     res.end('method not allowed')
@@ -149,6 +127,11 @@ export async function handleRpcRequest({ req, res, service, connection }) {
 
 /**
  * Register the RPC route on the Host context.
+ *
+ * `auth: 'required'` is the explicit form of WebServer's default and documents
+ * the intent: only an admitted browser reaches the handler. WebServer owns the
+ * refusal responses, so this function neither inspects cookies nor re-checks
+ * the request source.
  * @param {import('@deepseek-ai/cordis').Context} ctx - context carrying `webServer` and `connection`.
  * @param {{ call: (action: string, payload?: Record<string, any>) => Promise<Record<string, any>> }} service - the Autosshfs service.
  * @returns {() => void} the disposer removing the route.
@@ -157,11 +140,14 @@ export function registerApi(ctx, service) {
   const webServer = ctx.get('webServer')
   const connection = ctx.get('connection')
   if (webServer === undefined || connection === undefined) {
+    // `auth: 'required'` is answered by Connection's authorization listener, so
+    // a composition without it would refuse every request with 503.
     return () => {}
   }
   return ctx.effect(() => webServer.register({
     kind: 'exact',
+    auth: 'required',
     path: RPC_PATH,
-    handler: (req, res) => handleRpcRequest({ req, res, service, connection }),
+    handler: (req, res) => handleRpcRequest({ req, res, service }),
   }), 'autosshfs: rpc route')
 }
